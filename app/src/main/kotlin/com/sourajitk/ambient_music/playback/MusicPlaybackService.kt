@@ -298,9 +298,14 @@ class MusicPlaybackService : MediaLibraryService() {
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) {
-                            updateNotification()
-                        }
+                        updateNotification()
+                    }
+
+                    // Pausing while buffering doesn't change isPlaying, so drop foreground here.
+                    // Only on pause: play() can run before prepare() while still IDLE, and
+                    // reacting to that would drop a foreground state promoted moments earlier.
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        if (!playWhenReady) updateNotification()
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
@@ -722,14 +727,24 @@ class MusicPlaybackService : MediaLibraryService() {
         isForegroundService = true
     }
 
-    // Foreground while playing; when paused, drop foreground status but keep the notification so
-    // playback can be resumed. Since Media3's own notification handling is bypassed through
-    // onUpdateNotification(), this also has to guard against Android 12+ refusing to start a
-    // foreground service while the app is in the background.
+    // Foreground while playback is wanted, including rebuffering and transient audio focus loss
+    // where isPlaying is briefly false. Dropping foreground in those gaps is unrecoverable with the
+    // screen off: Android 12+ refuses to re-promote a background service, and Android 16 then
+    // mutes the app's audio while the session still reports PLAYING.
+    private fun shouldRunInForeground(): Boolean {
+        val player = exoPlayer ?: return false
+        val state = player.playbackState
+        return player.playWhenReady && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
+    }
+
+    // When paused, drop foreground status but keep the notification so playback can be resumed.
+    // Since Media3's own notification handling is bypassed through onUpdateNotification(), this
+    // also has to guard against Android 12+ refusing to start a foreground service while the app
+    // is in the background.
     private fun updateNotification() {
         val notification = createNotification()
         val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        if (isServiceCurrentlyPlaying) {
+        if (shouldRunInForeground()) {
             if (isForegroundService) {
                 notificationManager.notify(NOTIFICATION_ID, notification)
                 return
