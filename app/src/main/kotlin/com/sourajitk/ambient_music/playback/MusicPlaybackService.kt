@@ -260,6 +260,10 @@ class MusicPlaybackService : MediaLibraryService() {
             .build()
         exoPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, true)
+            // Hold a CPU wake lock and a Wi-Fi lock while playing. Without them, Wi-Fi drops into
+            // power save with the screen off, the stream can't load fast enough and playback
+            // keeps stalling to rebuffer.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_ALL
